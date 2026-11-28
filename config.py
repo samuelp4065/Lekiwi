@@ -37,9 +37,9 @@ DEFAULTS = {
         "accel": 40,            # servo acceleration, x100 steps/s^2
         "lost_timeout": 3.0,    # seconds without the object before tracking stops
     },
-    # Limits are conservative ranges around the saved home pose (home_pose.txt).
+    # Limits are conservative ranges around the saved home pose (tools/home_pose.txt).
     # Widen them after checking the arm can move further without hitting anything.
-    # sign / px_per_count are measured by find_directions.py (None = not measured yet).
+    # sign / px_per_count are measured by calibration/find_directions.py (None = not measured yet).
     # forward = pan position where the camera looks along the robot's front
     "pan": {"id": 1, "min": 1566, "max": 2566, "sign": None, "px_per_count": 0.94,
             "forward": 2066},
@@ -55,7 +55,7 @@ DEFAULTS = {
         "max_raw": 1500,          # hard cap on any wheel's raw speed (steps/s)
         "wheel_accel": 50,        # servo-side ramp, x100 steps/s^2
         "watchdog": 0.5,          # s without a command → wheels stop
-        "turn_sign": None,        # measured by calibrate_base.py
+        "turn_sign": None,        # measured by calibration/calibrate_base.py
         "turn_gain": 1.2,         # deg/s of turning per degree the arm is off the front
         "turn_deadband": 6.0,     # deg: arm this close to the front → don't turn
         "turn_feedforward": 0.8,  # arm counter-rotates this fraction of each base turn

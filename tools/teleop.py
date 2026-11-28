@@ -2,8 +2,8 @@
 """
 Keyboard teleop for Feetech serial bus servos with adjustable step size and speed.
 
-    python3 teleop.py
-    python3 teleop.py --step 50 --speed 300 --accel 20
+    python3 tools/teleop.py
+    python3 tools/teleop.py --step 50 --speed 300 --accel 20
 
 Keys:
     UP / DOWN      select servo
@@ -17,9 +17,13 @@ Keys:
 """
 import argparse
 import curses
+import os
 import sys
 
-from servo_bus import (Bus, BAUDS, POS_CENTER, SPEED_MAX, counts_to_deg,
+if not __package__:   # started as a file (e.g. python tools/teleop.py): make the project importable
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from robot.servo_bus import (Bus, BAUDS, POS_CENTER, SPEED_MAX, counts_to_deg,
                        ADDR_OPERATING_MODE, ADDR_TORQUE_ENABLE)
 
 WHEEL_MODE = 1   # continuous rotation: a position command would make it spin

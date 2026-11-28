@@ -8,7 +8,7 @@ Safe control of one arm joint for the follower. Never used for the wheels.
 import time
 
 from config import ARM_IDS, WHEEL_IDS
-from servo_bus import ADDR_OPERATING_MODE, ADDR_TORQUE_ENABLE
+from robot.servo_bus import ADDR_OPERATING_MODE, ADDR_TORQUE_ENABLE
 
 POSITION_MODE = 0
 
@@ -50,7 +50,7 @@ class Joint:
         if not self.min <= pos <= self.max:
             raise RuntimeError(
                 f"{self} is at {pos}, outside its limits {self.min}-{self.max}. "
-                "Move it inside with teleop.py, or change the limits in config.json")
+                "Move it inside with tools/teleop.py, or change the limits in config.json")
         return pos
 
     def hold_here(self):

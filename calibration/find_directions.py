@@ -10,20 +10,24 @@ Before running:
   - point the camera at a scene with detail (not a blank wall)
   - keep people and objects out of the camera view and away from the arm
 
-    python find_directions.py              # measure and save
-    python find_directions.py --dry-run    # measure only
+    python calibration/find_directions.py              # measure and save
+    python calibration/find_directions.py --dry-run    # measure only
 """
 import argparse
+import os
 import sys
 import time
 
 import cv2
 import numpy as np
 
-from arm import Joint
+if not __package__:   # started as a file (e.g. python tools/teleop.py): make the project importable
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
 from config import load_config, save_config
-from servo_bus import Bus
-from tracker import Camera
+from robot.arm import Joint
+from robot.servo_bus import Bus
+from vision.tracker import Camera
 
 
 def fresh_frame(cam, n=4):
@@ -91,7 +95,7 @@ def main():
     try:
         bus = Bus()
     except OSError as e:
-        sys.exit(f"Can't open the servo port: {e.strerror}. Is teleop.py or arm_follow.py running?")
+        sys.exit(f"Can't open the servo port: {e.strerror}. Is tools/teleop.py or arm_follow.py running?")
 
     results = {}
     try:

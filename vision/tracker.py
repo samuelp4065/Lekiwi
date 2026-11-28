@@ -2,7 +2,7 @@
 """
 Camera capture and object tracking for the object-following arm.
 
-    from tracker import Camera, ObjectTracker
+    from vision.tracker import Camera, ObjectTracker
     with Camera() as cam:
         frame = cam.read()                    # newest frame (BGR NumPy array) or None
         trk = ObjectTracker("CSRT")
@@ -10,17 +10,22 @@ Camera capture and object tracking for the object-following arm.
         box = trk.update(cam.read())          # (x, y, w, h), or None if lost
 
 Self-test:
-    python tracker.py            # camera fps + saves test.jpg
-    python tracker.py --bench    # also measures tracker speed on live frames
+    python vision/tracker.py            # camera fps + saves test.jpg
+    python vision/tracker.py --bench    # also measures tracker speed on live frames
 """
 import argparse
 import math
+import os
+import sys
 import threading
 import time
 
 import cv2
 
-from object_model import ObjectModel, hist_similarity, object_hist
+if not __package__:   # started as a file (e.g. python tools/teleop.py): make the project importable
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from vision.object_model import ObjectModel, hist_similarity, object_hist
 
 ROTATIONS = {
     None: None, 0: None,

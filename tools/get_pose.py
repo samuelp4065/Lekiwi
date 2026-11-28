@@ -2,13 +2,19 @@
 """
 Read the current pose (encoder value of every servo) once and print it.
 
-    python3 get_pose.py
+    python3 tools/get_pose.py
 
 Use from other code:
-    from get_pose import get_pose
+    from tools.get_pose import get_pose
     pose = get_pose()          # {1: 1992, 2: 813, ...}
 """
-from servo_bus import Bus
+import os
+import sys
+
+if not __package__:   # started as a file (e.g. python tools/teleop.py): make the project importable
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from robot.servo_bus import Bus
 
 PORT, BAUD = None, 1000000          # None = find the adapter automatically
 SERVO_IDS = range(1, 10)       # IDs 1..9

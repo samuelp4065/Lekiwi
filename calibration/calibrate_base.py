@@ -12,23 +12,27 @@ Before running:
   - camera looking at a scene with detail, nothing moving in view
   - stay near the power switch
 
-    python calibrate_base.py              # measure and save
-    python calibrate_base.py --dry-run    # measure only
+    python calibration/calibrate_base.py              # measure and save
+    python calibration/calibrate_base.py --dry-run    # measure only
 """
 import argparse
 import math
+import os
 import sys
 import time
 
 import cv2
 import numpy as np
 
-from arm import Joint
-from base import Base, exit_cleanly_on_signals
+if not __package__:   # started as a file (e.g. python tools/teleop.py): make the project importable
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from calibration.find_directions import fresh_frame
 from config import load_config, save_config
-from find_directions import fresh_frame
-from servo_bus import Bus
-from tracker import Camera
+from robot.arm import Joint
+from robot.base import Base, exit_cleanly_on_signals
+from robot.servo_bus import Bus
+from vision.tracker import Camera
 
 
 ADDR_VOLTAGE = 62   # 1 byte, 0.1 V units

@@ -17,7 +17,7 @@ Uses only Python's built-in http.server. Used by arm_follow.py:
     for cmd in web.commands(): ...      # see WebView.commands()
     web.stop()
 
-Run directly for a camera-only demo (no servos):  python web_view.py
+Run directly for a camera-only demo (no servos):  python web/web_view.py
 """
 import json
 import queue
@@ -353,8 +353,12 @@ class WebView:
 
 if __name__ == "__main__":
     # Camera-only demo: shows the video and draws the box you select. No servos.
+    import os
+    import sys
     import time
-    from tracker import Camera, ObjectTracker
+    if not __package__:   # started as a file (e.g. python tools/teleop.py): make the project importable
+        sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    from vision.tracker import Camera, ObjectTracker
 
     web = WebView().start()
     print("Open:", "  ".join(web.urls()), " (Ctrl+C to quit)")

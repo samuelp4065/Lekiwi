@@ -97,8 +97,8 @@ pip install -r requirements.txt      # OpenCV (headless, with contrib) and NumPy
 
 ### Calibrate (once, and again after re-mounting the camera)
 ```bash
-python find_directions.py     # arm: which way pan/tilt move the image, and how far
-python calibrate_base.py      # wheels: turning direction and the robot's front (needs ~1 m of clear floor)
+python calibration/find_directions.py   # arm: which way pan/tilt move the image, and how far
+python calibration/calibrate_base.py    # wheels: turning direction and the robot's front (needs ~1 m of clear floor)
 ```
 
 ### Run
@@ -153,8 +153,8 @@ The status line shows:
 | `python arm_follow.py --pan-only` | Move only the pan joint |
 | `python arm_follow.py --browser` | Also open the page in a new browser tab |
 | `python arm_follow.py --port 8081` | Use another web port |
-| `python teleop.py` | Manual control of each servo from the keyboard (wheels are read-only) |
-| `python get_pose.py` | Print all servo positions once |
+| `python tools/teleop.py` | Manual control of each servo from the keyboard (wheels are read-only) |
+| `python tools/get_pose.py` | Print all servo positions once |
 
 ---
 
@@ -182,8 +182,8 @@ Settings are read at start, so restart the program after changing them.
 | Key | Meaning | Default |
 |---|---|---|
 | `pan.min` / `max`, `tilt.min` / `max` | joint limits (servo counts, 4096 per turn) | pan 1566–2566, tilt 1963–2463 |
-| `pan.sign`, `tilt.sign`, `px_per_count` | measured by `find_directions.py` | +1 / +1, 1.21 / 1.14 |
-| `pan.forward` | pan position facing the robot's front (measured by `calibrate_base.py`) | 1981 |
+| `pan.sign`, `tilt.sign`, `px_per_count` | measured by `calibration/find_directions.py` | +1 / +1, 1.21 / 1.14 |
+| `pan.forward` | pan position facing the robot's front (measured by `calibration/calibrate_base.py`) | 1981 |
 | `control.gain` | share of the image error corrected per frame | 0.3 |
 | `control.deadzone` | error ignored near the center | 0.06 |
 | `control.max_step` | largest move per frame (counts) | 40 |
@@ -248,20 +248,35 @@ Settings are read at start, so restart the program after changing them.
 
 ## Project files
 
-| File | What it does |
-|---|---|
-| `arm_follow.py` | Main program: camera → page commands → tracker → arm → wheels → gripper → web page |
-| `tracker.py` | `Camera` (always the newest frame) and `ObjectTracker` (CSRT tracking, drift check, re-finding) |
-| `object_model.py` | What an object looks like: views with object colors and SIFT features; whole-image search; save/load |
-| `web_view.py` | Web page, live video stream (MJPEG) and button handling |
-| `arm.py` | Safe arm joints (mode and limit checks, no-jump start, clamped moves) and the gripper status light |
-| `base.py` | Omni-wheel kinematics, speed limits and ramps, watchdog, emergency stops |
-| `servo_bus.py` | Feetech serial protocol: finds the adapter, thread-safe, reconnects after a USB drop |
-| `config.py`, `config.json` | Settings with defaults and validation |
-| `find_directions.py`, `calibrate_base.py` | Arm and wheel calibration |
-| `teleop.py`, `get_pose.py` | Manual servo control and position readout |
-| `objects/<name>/` | Saved objects: `view_XX.png` (the pictures) and `mask_XX.png` (which pixels are the object) |
-| `learning/camera_basics.py` | A minimal camera example |
+```
+humanfollowing/
+├── arm_follow.py          main program (run this)
+├── config.py              settings: defaults and validation
+├── config.json            your settings
+├── requirements.txt       Python packages
+├── robot/                 hardware
+│   ├── servo_bus.py         Feetech serial protocol: finds the adapter, thread-safe, reconnects after a USB drop
+│   ├── arm.py               safe arm joints (mode and limit checks, no-jump start, clamped moves) + gripper status light
+│   └── base.py              omni-wheel kinematics, speed limits and ramps, watchdog, emergency stops
+├── vision/                camera and recognition
+│   ├── tracker.py           Camera (always the newest frame) + ObjectTracker (CSRT, drift check, re-finding)
+│   └── object_model.py      what an object looks like: views with object colors and SIFT features; search; save/load
+├── web/
+│   └── web_view.py          browser page, live video stream (MJPEG), button handling
+├── calibration/           run once, and again after re-mounting the camera
+│   ├── find_directions.py   arm: which way pan/tilt move the image, and how far
+│   └── calibrate_base.py    wheels: turning direction and the robot's front
+├── tools/
+│   ├── teleop.py            keyboard control of each servo (wheels are read-only)
+│   ├── get_pose.py          print all servo positions once
+│   └── home_pose.txt        the arm's saved home pose
+├── learning/
+│   └── camera_basics.py     a minimal camera example
+└── objects/               saved objects (created on first save; not in the repository)
+    └── <name>/              view_XX.png (the pictures) + mask_XX.png (which pixels are the object)
+```
+
+Every script can be started from anywhere, for example `python tools/teleop.py`, or as a module from the project folder (`python -m tools.teleop`).
 
 ---
 
@@ -291,12 +306,12 @@ Settings are read at start, so restart the program after changing them.
 | Problem | Fix |
 |---|---|
 | `ModuleNotFoundError: No module named 'cv2'` | Activate the environment: `source .venv/bin/activate` |
-| "servo port unavailable" / "Device or resource busy" | Another servo program is running (`teleop.py`, `get_pose.py`, another `arm_follow.py`). Quit it first |
+| "servo port unavailable" / "Device or resource busy" | Another servo program is running (`tools/teleop.py`, `tools/get_pose.py`, another `arm_follow.py`). Quit it first |
 | `Address already in use` | Another copy is running: `pkill -f arm_follow.py`, or use `--port 8081` |
-| "Wheels off: wheel directions not measured" | Run `python calibrate_base.py` |
+| "Wheels off: wheel directions not measured" | Run `python calibration/calibrate_base.py` |
 | "servo USB link dropped" | The wheels were stopped automatically. Check the USB plug on the servo board, then turn the wheels on again. If it repeats, check the battery |
 | "SWITCH OFF THE ROBOT'S POWER" | The adapter didn't come back. Switch off the power, then check the USB cable |
-| Robot turns the wrong way | After re-mounting the camera, run `find_directions.py`, then `calibrate_base.py` |
-| Robot drives toward the wrong side | `pan.forward` is off: run `calibrate_base.py` facing a scene with detail |
+| Robot turns the wrong way | After re-mounting the camera, run `calibration/find_directions.py`, then `calibration/calibrate_base.py` |
+| Robot drives toward the wrong side | `pan.forward` is off: run `calibration/calibrate_base.py` facing a scene with detail |
 | Gripper opens while tracking | Swap `gripper.closed` and `gripper.open` |
 | Page shows "disconnected" | `arm_follow.py` isn't running. Start it; the page reconnects by itself |

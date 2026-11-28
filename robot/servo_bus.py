@@ -2,7 +2,7 @@
 Minimal driver for Feetech STS/SCS serial bus servos (e.g. STS3215)
 on a USB bus-servo adapter. No external dependencies.
 
-    from servo_bus import Bus
+    from robot.servo_bus import Bus
     bus = Bus()                           # finds the adapter automatically
     bus.read_position(1)                  # -> 0..4095
     bus.set_position(1, 2048, speed=800)  # speed in steps/s

@@ -22,7 +22,7 @@ import threading
 import time
 
 from config import WHEEL_IDS
-from servo_bus import ADDR_ACCEL, ADDR_OPERATING_MODE
+from robot.servo_bus import ADDR_ACCEL, ADDR_OPERATING_MODE
 
 WHEEL_MODE = 1
 STEPS_PER_DEG = 4096 / 360.0

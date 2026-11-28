@@ -18,8 +18,8 @@ searches for it, and resumes by itself when it's found again (gripper: closed =
 tracking, open = lost/searching). "Save object" keeps the views; next time:
     python arm_follow.py --object mug
 
-Settings are in config.json. Run find_directions.py (arm) and
-calibrate_base.py (wheels) once, and again after re-mounting the camera.
+Settings are in config.json. Run calibration/find_directions.py (arm) and
+calibration/calibrate_base.py (wheels) once, and again after re-mounting the camera.
 """
 import argparse
 import math
@@ -32,13 +32,13 @@ import webbrowser
 
 import cv2
 
-from arm import Gripper, Joint
-from base import Base, exit_cleanly_on_signals
 from config import CONFIG_PATH, load_config
-from servo_bus import Bus
-from object_model import ObjectModel
-from tracker import Camera, ObjectTracker
-from web_view import WebView
+from robot.arm import Gripper, Joint
+from robot.base import Base, exit_cleanly_on_signals
+from robot.servo_bus import Bus
+from vision.object_model import ObjectModel
+from vision.tracker import Camera, ObjectTracker
+from web.web_view import WebView
 
 GREEN, RED, YELLOW, WHITE, GRAY = (0, 220, 0), (0, 0, 255), (0, 215, 255), (255, 255, 255), (150, 150, 150)
 
@@ -173,7 +173,7 @@ def main():
         try:
             bus = Bus()
         except OSError as e:
-            arm_note = wheels_note = f"servo port unavailable ({e}) - is teleop.py running?"
+            arm_note = wheels_note = f"servo port unavailable ({e}) - is tools/teleop.py running?"
         if bus:
             wanted = [("x", "pan")] + ([] if args.pan_only else [("y", "tilt")])
             try:
@@ -181,7 +181,7 @@ def main():
                     joint = Joint(bus, name, cfg[name], ctrl["speed"], ctrl["accel"])
                     joint.check()
                     if joint.sign is None:
-                        raise RuntimeError(f"{joint}: direction not measured - run find_directions.py")
+                        raise RuntimeError(f"{joint}: direction not measured - run calibration/find_directions.py")
                     axes.append((axis, joint))
             except RuntimeError as e:
                 arm_note, axes = str(e), []
@@ -190,7 +190,7 @@ def main():
             elif not axes or axes[0][1].name != "pan":
                 wheels_note = "wheels need the pan joint"
             elif bcfg["turn_sign"] is None:
-                wheels_note = "wheel directions not measured - run calibrate_base.py"
+                wheels_note = "wheel directions not measured - run calibration/calibrate_base.py"
             else:
                 try:
                     base = Base(bus, bcfg)
@@ -475,7 +475,7 @@ def main():
         cam.release()
         close_servos()
         if bus and (arm_enabled or any(j.goal is not None for _, j in axes)):
-            print("Arm is holding its last position (use teleop.py 't' to release).")
+            print("Arm is holding its last position (use tools/teleop.py 't' to release).")
         print("Stopped.")
 
 

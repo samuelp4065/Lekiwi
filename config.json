@@ -1,0 +1,75 @@
+{
+  "camera": {
+    "index": 0,
+    "width": 640,
+    "height": 480,
+    "rotate": null
+  },
+  "tracker": {
+    "type": "CSRT",
+    "scale": 0.5,
+    "min_similarity": 0.3,
+    "reacquire_similarity": 0.6,
+    "confirm": 2,
+    "search_interval": 0.3,
+    "max_views": 12
+  },
+  "gripper": {
+    "enabled": true,
+    "id": 6,
+    "closed": 2080,
+    "open": 2800,
+    "speed": 1500,
+    "min_hold": 0.4
+  },
+  "web": {
+    "port": 8080
+  },
+  "control": {
+    "deadzone": 0.06,
+    "gain": 0.3,
+    "max_step": 40,
+    "speed": 800,
+    "accel": 40,
+    "lost_timeout": 3.0
+  },
+  "pan": {
+    "id": 1,
+    "min": 1566,
+    "max": 2566,
+    "sign": 1,
+    "px_per_count": 1.211,
+    "forward": 1981
+  },
+  "tilt": {
+    "id": 4,
+    "min": 1800,
+    "max": 2463,
+    "sign": 1,
+    "px_per_count": 1.14
+  },
+  "base": {
+    "wheel_ids": {
+      "left": 7,
+      "back": 8,
+      "right": 9
+    },
+    "wheel_radius": 0.05,
+    "base_radius": 0.125,
+    "max_speed": 0.1,
+    "max_turn": 20.0,
+    "max_accel": 0.15,
+    "max_turn_accel": 60.0,
+    "max_raw": 1500,
+    "wheel_accel": 50,
+    "watchdog": 0.5,
+    "turn_sign": -1,
+    "turn_gain": 1.2,
+    "turn_deadband": 6.0,
+    "turn_feedforward": 0.8,
+    "drive_gain": 0.5,
+    "size_deadband": 0.12,
+    "drive_align": 15.0,
+    "allow_reverse": false
+  }
+}

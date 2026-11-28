@@ -1,0 +1,11 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Photos stay on the robot: saved objects (camera crops) and test frames
+objects/
+*.jpg
+
+# Editor
+.vscode/

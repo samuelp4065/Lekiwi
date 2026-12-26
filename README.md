@@ -89,7 +89,7 @@ Wheel layout: wheels at 150°, −90° and 30°, radius 0.05 m, 0.125 m from the
 
 ### Install (once)
 ```bash
-cd ~/humanfollowing
+cd ~/Lekiwi
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt      # OpenCV (headless, with contrib) and NumPy
@@ -492,7 +492,7 @@ If the laptop sees no topics (`ros2 topic list` shows only `/rosout` and `/param
 ## Project files
 
 ```
-humanfollowing/
+Lekiwi/
 ├── arm_follow.py          main program (run this)
 ├── config.py              settings: defaults and validation
 ├── config.json            your settings

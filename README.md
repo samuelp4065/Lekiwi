@@ -121,6 +121,138 @@ Arm and wheels start **OFF** every time.
 
 ---
 
+## Collision detector
+
+`tools/collision_sweep.py` stops the arm when it runs into something during a taught motion (a **sweep**). It does not model the arm's dynamics. Instead, it compares how hard each joint works with how hard the same joint worked on the same sweep in free air.
+
+**What it measures.** Each STS3215 reports **Present Load** (register 60): the drive power it applies, in % of full power, with a sign for the direction. This is not a current measurement, but it rises when a joint has to push harder than usual. The detector watches the shoulder lift (ID 2), elbow flex (ID 3) and wrist flex (ID 4).
+
+**How it decides.**
+1. A sweep runs on a fixed timetable, so sample *k* of every run happens at the same point of the motion. The joints are read 27 times per second.
+2. **Learn:** the sweep runs 3 times in free air. For each joint and each sample, the **baseline** is the average load, and the **spread** is how much it varied between runs.
+3. **Run:** the load is smoothed over the last 8 samples (about 0.3 s), and the baseline is subtracted. The result is the **residual**. If the residual leaves its tolerance (`floor + n_sigma × spread`) for 2 samples in a row on any joint, the arm **stops where it is**.
+4. A hard limit (60 % load on any joint) is always checked, including while learning and while moving to the start pose.
+
+After learning, each free-air run is checked against a baseline built from the *other* runs. This shows how close normal motion comes to a false alarm.
+
+```bash
+python tools/collision_sweep.py record wave    # joints go limp: move the arm by hand, Enter at each pose, q to finish
+python tools/collision_sweep.py learn wave     # runs it 3 times in free air (keep the path clear)
+python tools/collision_sweep.py run wave       # runs it with detection; --repeat 5 to run it 5 times
+python tools/collision_sweep.py watch --hold   # no motion: live load of each joint
+```
+
+To see it work, hold a **soft** obstacle (a cushion, a foam block) in the arm's path during `run`. Each run writes `sweeps/logs/<name>-<date>.csv`. For every sample, it records each joint's position, load, smoothed load, baseline, tolerance and residual, so the residual trace can be plotted.
+
+Change `speed`, `accel` or `pause` in `sweeps/<name>.json` and the sweep needs a new `learn`; the tool refuses an outdated baseline. `smooth`, `jitter`, `n_sigma`, `floor` and `confirm` can be changed without re-learning.
+
+---
+
+## Current graph
+
+A live graph of every motor's current in the terminal. When the robot bumps into something, the motor pushing against it draws more current, so its row jumps up and turns red.
+
+**Two terminals** (the usual way): the graph in one, the program that moves the robot in the other, started in either order:
+
+```bash
+python tools/current_graph.py      # terminal 1: waits, then shows the motors of the other program
+python tools/arm_ik.py             # terminal 2: or tools/teleop.py, arm_follow.py, tools/collision_sweep.py
+```
+
+Only one program can open the servo bus. So the program in terminal 2 reads the currents and shares them with the graph over this computer's local network (127.0.0.1, UDP port `graph.port`). It only reads them while a graph is open.
+
+**One terminal:**
+
+```bash
+python tools/current_graph.py --hold           # no other program: the graph reads the servos itself,
+                                               # and the arm holds its pose (nothing moves): push it and watch
+python arm_follow.py --graph                   # the graph under the follower's own messages
+python tools/collision_sweep.py run wave --graph
+```
+
+```
+Motor current (mA), average of 8 readings at 27/s     12.4 s
+                          -10 s                                          now  scale
+ 2 shoulder lift    31 mA  ▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂  300
+ 3 elbow flex       24 mA  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▃▅▇██████▇▅▃▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  402
+ 7 left wheel        0 mA  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  300 limp
+```
+
+- **One row per motor** (arm 1–6, wheels 7–9): the average of the last 8 readings (Present Current, register 69, 27 times per second) over the last 10 seconds, newest on the right.
+- **Scale:** the number at the end of each row is the current at full bar height. It is 300 mA, and grows while a bigger value is on screen.
+- **Red:** the current rose more than 100 mA above that motor's level of the last few seconds. A message line names the motor. Red means *something changed*: a bump, but also a move that started suddenly (the wheels speeding up, the arm starting a sweep). To tell a bump from normal motion, use the collision detector, which compares with free-air runs of the same motion.
+- **limp:** holding power is off, so the motor draws no current and its row stays flat.
+- It only **reads** the motors. Other messages scroll above the graph. When it stops, the last graph stays on screen with each motor's highest current.
+- `--direct` / `--hold` only work when no other servo program is running. Without them, the graph never opens the bus.
+
+**Testing current against real bumps.** Press **space** (or Enter) right after each real bump. When you quit with Ctrl+C, the graph reports:
+- for each bump you marked: whether its row turned red, and how much the current rose;
+- red flags that came with no bump marked (false alarms);
+- whether some `jump` threshold would catch every bump with no false alarms.
+
+`--log` also saves every reading and every mark to `logs/current-<date>.csv`.
+
+```bash
+python tools/current_graph.py --hold --log     # arm holds still: push a joint, press space, repeat
+python tools/current_graph.py --log            # terminal 1, next to a moving arm in terminal 2 (e.g. collision_sweep.py run)
+```
+
+---
+
+## Moving the arm by coordinates (inverse kinematics)
+
+`tools/arm_ik.py` moves the arm's fingertips to a point you type in centimeters. It works out the joint angles (inverse kinematics) and moves the tip there in a straight line.
+
+```bash
+python tools/arm_ik.py              # type commands; nothing moves until you do
+python tools/arm_ik.py --dry-run    # plans and prints the joint angles, never moves
+```
+```
+arm> where                      # where the tip is, and each joint's angle
+arm> ready                      # unfold from the rest pose to a starting pose (tip at 25 0 12)
+arm> go 25 10 8 pitch -45       # tip to x=25 y=10 z=8 cm, gripper tilted 45° down
+arm> move 0 -20 0               # 20 cm to the right, in a straight line
+arm> pitch -90                  # point straight down (the tip stays where it is)
+arm> roll 90                    # turn the wrist
+arm> open / close               # gripper
+arm> rest                       # back to the home pose
+```
+
+- **Coordinates (cm):** measured from the bottom of the arm's base, under the shoulder's turning axis. **x** points toward the robot's front, **y** to its left, **z** up. The tip is the point between the fingertips.
+- **Pitch:** 0 = gripper level, −90 = pointing straight down, +90 = up. `go` keeps the current pitch and roll unless you give them; `pitch any` lets the arm choose.
+- **5 joints plus a gripper:** the arm can set the tip's position, the gripper's pitch and its roll. Its left/right direction always follows the shoulder pan, so it can't point sideways at a spot in front of it.
+- **Straight lines:** the tip moves along a straight line at 3 cm/s (`speed` changes it), starting and stopping gently. When a line is impossible, for example from the folded rest pose, add `joint` to get there with a joint move instead (`go 20 0 10 joint`). You can also unfold with `ready` first.
+- **Other commands:** `joints PAN LIFT ELBOW WRIST ROLL` (degrees) for a joint move, and `help` for the list.
+
+**Keyboard jog.** Type `jog` at the prompt, or start with `python tools/arm_ik.py jog`, to move the tip live:
+
+| Key | Moves |
+|---|---|
+| ↑ / ↓ | forward / back |
+| ← / → | left / right |
+| w / s | up / down |
+| i / k | tilt the gripper up / down |
+| j / l | roll the wrist |
+| g | gripper open / close |
+| [ / ] | slower / faster |
+| r / h | ready pose / home pose |
+| space | stop |
+| q | back to the prompt |
+
+- **Tap or hold:** tap a key for a small step, or hold it to keep moving at the set speed. The tip stops a moment after you let go.
+- **Safety:** the same checks as typed moves, applied 25 times per second: reach, joint limits, `arm_model.bounds`, the wrist above the base, and the load limit. At an edge it stops and says why.
+- **From the folded rest pose:** press `r` first.
+- **Practice:** `--dry-run jog` lets you try it with nothing moving.
+
+**How it works.**
+- **Model:** the arm's geometry comes from The Robot Studio's SO-101 model (`so101_new_calib.urdf`), the same model LeRobot uses. Each joint's 0° is the middle of its calibrated range, LeRobot's convention, so all zeros is the calibration pose (upper arm up, forearm forward).
+- **Solving:** seen from the side, the shoulder lift, elbow and wrist form a chain with parallel axes. A triangle (the law of cosines) gives the elbow-up and elbow-down answers. These are refined on the full model by a damped least-squares solver to within 0.5 mm and 0.5°, keeping every joint inside its limits. The solution closest to the arm's current pose is used.
+- **Planning:** each move is planned completely, about 25 points per second, before anything moves. It is refused if any point is out of reach, outside `arm_model.bounds`, puts the wrist below the base, or would make a joint flip around.
+
+**Safety.** While moving, every joint's load is checked. Over `collision.max_load` (60 %), the arm stops where it is. **Ctrl+C** also stops it. Keep people out of the arm's reach. If the arm stops in normal free moves (a stretched-out arm works hard against gravity), raise `collision.max_load` a little.
+
+---
+
 ## The web page
 
 | Control | What it does |
@@ -153,8 +285,15 @@ The status line shows:
 | `python arm_follow.py --pan-only` | Move only the pan joint |
 | `python arm_follow.py --browser` | Also open the page in a new browser tab |
 | `python arm_follow.py --port 8081` | Use another web port |
+| `python arm_follow.py --graph` | Also show a live graph of every motor's current in the terminal |
 | `python tools/teleop.py` | Manual control of each servo from the keyboard (wheels are read-only) |
 | `python tools/get_pose.py` | Print all servo positions once |
+| `python tools/collision_sweep.py record/learn/run NAME` | Teach a sweep, learn its free-air load, run it with collision detection |
+| `python tools/collision_sweep.py watch` | Live load of the watched joints (no motion) |
+| `python tools/current_graph.py` | Live graph of every motor's current; shows the program running in another terminal (`--hold`: reads the servos itself, arm holds its pose) |
+| `python tools/arm_ik.py` | Move the arm's fingertips to coordinates you type (inverse kinematics); `--dry-run` plans only |
+| `python tools/arm_ik.py jog` | Move the fingertips live with the keyboard |
+| `ros2 launch ros/robot.launch.py` | (in `ros_env`) ROS 2 servo driver + 3D model; `sim:=true` for a simulated arm |
 
 ---
 
@@ -223,6 +362,39 @@ Settings are read at start, so restart the program after changing them.
 | `gripper.speed` | how fast it moves | 1500 |
 | `gripper.min_hold` | ignore tracking flickers shorter than this (s) | 0.4 |
 
+### Collision detector (`collision`)
+| Key | Meaning | Default |
+|---|---|---|
+| `joints` | servo IDs watched (and moved by sweeps) | 2, 3, 4 |
+| `rate` | samples per second | 27 |
+| `smooth` | moving average over this many samples | 8 |
+| `jitter` | timing slack (samples) allowed when measuring the free-air spread | 2 |
+| `n_sigma` / `floor` | tolerance = `floor` + `n_sigma` × spread (load in %) | 4 / 4 % |
+| `confirm` | samples in a row outside the tolerance before stopping | 2 |
+| `max_load` | hard limit on any joint's load | 60 % |
+| `passes` | free-air runs recorded by `learn` | 3 |
+| `speed` / `accel` / `pause` | for newly recorded sweeps: speed of the joint that moves farthest (steps/s), ramp (×100 steps/s²), seconds held at each pose | 400 / 20 / 0.5 |
+
+### Current graph (`graph`)
+| Key | Meaning | Default |
+|---|---|---|
+| `ids` | motors shown | 1–9 |
+| `rate` / `smooth` | readings per second / averaged over this many | 27 / 8 |
+| `seconds` | history on screen | 10 |
+| `scale` | mA at full bar height (grows while a bigger value is shown) | 300 |
+| `jump` | mA above a motor's recent level that turns its graph red | 100 |
+| `port` | UDP port on this computer for the graph in another terminal | 8766 |
+
+### Inverse kinematics (`arm_model`)
+| Key | Meaning | Default |
+|---|---|---|
+| `ranges` | each joint's calibrated range in counts (joints 1–5); its middle is 0°. From LeRobot's calibration of this arm: copy new values here after calibrating again | this arm's |
+| `margin` | degrees kept away from every joint limit | 3 |
+| `bounds` | where the fingertips may go: x, y, z in cm | x 5–45, y −35–35, z 3–45 |
+| `tip_speed` | straight-line speed, cm/s | 3 |
+| `joint_speed` | joint-move speed, deg/s | 30 |
+| `rate` | goal updates per second while moving | 25 |
+
 ### Camera and web page
 | Key | Meaning | Default |
 |---|---|---|
@@ -246,6 +418,77 @@ Settings are read at start, so restart the program after changing them.
 
 ---
 
+## ROS 2 (optional)
+
+ROS 2 Jazzy is installed in its own conda environment, `ros_env`, from RoboStack (conda-forge). It is separate from the project's `.venv`, so use one or the other in a terminal, not both. The follower and the other tools keep working in `.venv` without ROS.
+
+**The servo driver.** `ros/servo_driver.py` is the only program that opens the servo bus. Every other program goes through it, so several can run at once:
+
+```bash
+conda activate ros_env
+ros2 launch ros/robot.launch.py              # terminal 1: driver + the arm's 3D model (sim:=true for a simulated arm)
+python tools/current_graph.py --ros          # terminal 2: motor current graph
+python tools/arm_ik.py --ros                 # terminal 3: move the arm, including 'jog'
+```
+
+| Topic / service | Type | What |
+|---|---|---|
+| `/joint_states` | `sensor_msgs/JointState` | every motor, 30 per second: angle (rad), speed (rad/s), effort = motor current (A) |
+| `/diagnostics` | `diagnostic_msgs/DiagnosticArray` | per motor, 2 per second: holding or limp, mode, load %, current, voltage, temperature |
+| `/arm/events` | `std_msgs/String` | `STOPPED: ...` whenever the driver stops the arm |
+| `/arm/command` | `sensor_msgs/JointState` (in) | arm joints and gripper by name, position in rad; optional velocity = speed limit (rad/s) |
+| `/arm/stop` | `std_srvs/Trigger` | stop where it is |
+| `/arm/hold` | `std_srvs/SetBool` | `true`: hold the present pose; `false`: go limp (support the arm first) |
+| `/robot_description`, `/tf` | from `robot_state_publisher` | the arm's model and coordinate frames, for RViz |
+
+Joint names are those of the SO-101 model: `shoulder_pan`, `shoulder_lift`, `elbow_flex`, `wrist_flex`, `wrist_roll`, `gripper`. The wheels are `left_wheel`, `back_wheel` and `right_wheel`. Angles are the same as in the inverse kinematics: 0 is the middle of each joint's calibrated range.
+
+Try it from a terminal:
+
+```bash
+ros2 topic echo /joint_states --once
+ros2 topic pub --once /arm/command sensor_msgs/msg/JointState "{name: [wrist_flex], position: [0.3]}"
+ros2 service call /arm/stop std_srvs/srv/Trigger
+```
+
+**Safety in the driver,** so no client can skip it:
+- the wheels are only read, never commanded;
+- targets are clamped to the joint limits, and a joint outside them may only move back in;
+- each joint moves at most `ros.max_joint_speed` (90°/s), ramping toward its target;
+- a joint is powered with its goal at its present position first, so it can't jump;
+- the load limit (`collision.max_load`, 60 %) is checked on every arm joint except the gripper, which may squeeze an object. Over it, the arm stops where it is, `/arm/events` says why, and commands are ignored for `ros.stop_pause` seconds. `arm_ik.py --ros` reports the stop and stops too;
+- an arm joint that stops answering while moving also stops the arm;
+- on exit, the arm keeps holding its pose.
+
+**Simulated arm:** `sim:=true` (or `python ros/servo_driver.py --sim`) runs a simulated arm that starts at the home pose, with no hardware needed. It is good for trying commands and RViz, not for predicting loads on the real arm.
+
+**3D view (RViz) on a laptop:** install ROS 2 Jazzy there (RoboStack works on Windows, macOS and Linux) with RViz (`ros-jazzy-rviz2`), and use the same `ROS_DOMAIN_ID` on both machines. In RViz:
+- set **Fixed Frame** to `base_link`;
+- add a **RobotModel** display with **Description Topic** `/robot_description`;
+- add a **TF** display if you want to see the frames.
+
+The model (`ros/so101_simple.urdf`, made by `ros/make_urdf.py`) has the SO-101's joints and dimensions drawn as simple cylinders, so no mesh files are needed on the laptop. `ros/arm.rviz` is a ready-made RViz layout with these settings: copy it to the laptop and run `rviz2 -d arm.rviz`.
+
+If the laptop sees no topics (`ros2 topic list` shows only `/rosout` and `/parameter_events`):
+- check both computers are on the same network, and not a guest network, which keeps devices apart;
+- let RViz and Python through the laptop's firewall;
+- if the router blocks multicast, give each computer the other's address with `conda env config vars set ROS_STATIC_PEERS=<other IP>`, reactivate the environment, and run `ros2 daemon stop`.
+
+**Not on ROS (yet):** `arm_follow.py` (it needs OpenCV, which is in `.venv`), `tools/teleop.py` and `tools/collision_sweep.py` still open the servo port themselves. Stop the driver before using them.
+
+**Notes:**
+- **More packages:** add them with `conda install ros-jazzy-<name>` (the environment uses the `robostack-jazzy` and `conda-forge` channels). Run `conda install` after `conda deactivate`. Inside the activated ROS environment, conda prints harmless "Error while loading conda entry point" warnings.
+- **Network:** ROS 2 programs find each other across the local network. Set the same `ROS_DOMAIN_ID` (0–101) on the robot and a laptop to connect them, or a different one to keep them apart.
+
+| Key (`ros` in config.json) | Meaning | Default |
+|---|---|---|
+| `rate` | readings and goal updates per second | 30 |
+| `max_joint_speed` | fastest any arm joint moves, deg/s | 90 |
+| `stop_pause` | seconds commands are ignored after a load stop | 1 |
+| `diagnostics_rate` | `/diagnostics` messages per second | 2 |
+
+---
+
 ## Project files
 
 ```
@@ -257,21 +500,39 @@ humanfollowing/
 ├── robot/                 hardware
 │   ├── servo_bus.py         Feetech serial protocol: finds the adapter, thread-safe, reconnects after a USB drop
 │   ├── arm.py               safe arm joints (mode and limit checks, no-jump start, clamped moves) + gripper status light
+│   ├── collision.py         collision detector: sweeps, free-air baseline, load residual check
+│   ├── current_graph.py     live terminal graph of every motor's current (read only)
+│   ├── kinematics.py        SO-101 forward / inverse kinematics and straight-line planning
+│   ├── sim_bus.py           a simulated servo bus (driver --sim, tests)
 │   └── base.py              omni-wheel kinematics, speed limits and ramps, watchdog, emergency stops
 ├── vision/                camera and recognition
 │   ├── tracker.py           Camera (always the newest frame) + ObjectTracker (CSRT, drift check, re-finding)
 │   └── object_model.py      what an object looks like: views with object colors and SIFT features; search; save/load
 ├── web/
 │   └── web_view.py          browser page, live video stream (MJPEG), button handling
+├── ros/                   ROS 2 (run in the ros_env conda environment)
+│   ├── servo_driver.py      the driver: owns the servo bus, publishes every motor, moves the arm safely
+│   ├── ros_bus.py           the servo bus through the driver (the tools' --ros option)
+│   ├── joint_map.py         joint names and units shared by the driver and its clients
+│   ├── robot.launch.py      driver + robot_state_publisher in one command
+│   ├── make_urdf.py         writes so101_simple.urdf (the arm drawn with cylinders)
+│   ├── arm.rviz             RViz layout: the arm model and its frames
+│   └── so101_simple.urdf    the arm's model for robot_state_publisher and RViz
 ├── calibration/           run once, and again after re-mounting the camera
 │   ├── find_directions.py   arm: which way pan/tilt move the image, and how far
 │   └── calibrate_base.py    wheels: turning direction and the robot's front
 ├── tools/
 │   ├── teleop.py            keyboard control of each servo (wheels are read-only)
 │   ├── get_pose.py          print all servo positions once
+│   ├── collision_sweep.py   teach, learn and run sweeps with collision detection
+│   ├── current_graph.py     run the current graph on its own
+│   ├── arm_ik.py            move the arm's fingertips to coordinates you type
 │   └── home_pose.txt        the arm's saved home pose
 ├── learning/
 │   └── camera_basics.py     a minimal camera example
+├── sweeps/                taught sweeps and their free-air baselines (created by collision_sweep.py)
+│   └── logs/                one CSV per run (not in the repository)
+├── logs/                  current graph logs (--log, not in the repository)
 └── objects/               saved objects (created on first save; not in the repository)
     └── <name>/              view_XX.png (the pictures) + mask_XX.png (which pixels are the object)
 ```
@@ -293,7 +554,7 @@ Every script can be started from anywhere, for example `python tools/teleop.py`,
 
 ## Limitations
 
-- **No obstacle detection.** The robot only sees what the wrist camera sees, which is the object. Keep the path clear.
+- **No obstacle detection while following.** The robot only sees what the wrist camera sees, which is the object. Keep the path clear. The collision detector works only on taught sweeps, not while following.
 - **It doesn't look around for a lost object.** It searches the current camera image only. If the object has left the view, put it back in view.
 - **Lighting matters.** Recognition is based partly on color. Add views in each lighting condition the robot will see.
 - **Fast motion.** Objects that move faster than the tracker (about 15 fps) can be lost. Moderate speeds work best.

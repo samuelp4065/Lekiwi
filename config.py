@@ -13,6 +13,8 @@ CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.j
 
 WHEEL_IDS = {7, 8, 9}        # LeKiwi base wheels (wheel mode) - never command these
 ARM_IDS = {1, 2, 3, 4, 5, 6}
+JOINT_NAMES = {1: "shoulder pan", 2: "shoulder lift", 3: "elbow flex",
+               4: "wrist flex", 5: "wrist roll", 6: "gripper"}
 
 DEFAULTS = {
     "camera": {"index": 0, "width": 640, "height": 480, "rotate": None},
@@ -63,6 +65,55 @@ DEFAULTS = {
         "size_deadband": 0.12,    # drive only when the object looks >12% smaller than target
         "drive_align": 15.0,      # deg: only drive when the arm points within this of the front
         "allow_reverse": False,   # never back up (camera can't see behind)
+    },
+    # Collision detector (tools/collision_sweep.py): compares each joint's servo load
+    # with the load measured on the same sweep in free air. Loads are in % of full drive power.
+    "collision": {
+        "joints": [2, 3, 4],      # shoulder lift, elbow flex, wrist flex
+        "rate": 27.0,             # samples per second
+        "smooth": 8,              # moving average over this many samples (8 at 27 Hz = 0.3 s)
+        "jitter": 2,              # timing slack (samples) allowed when measuring the spread
+        "n_sigma": 4.0,           # tolerance = floor + n_sigma x free-air spread
+        "floor": 4.0,             # smallest tolerance, %
+        "confirm": 2,             # samples in a row outside the tolerance → collision
+        "max_load": 60.0,         # hard limit on any joint's load, %, always checked
+        "passes": 3,              # free-air passes recorded by "learn"
+        "speed": 400,             # sweep speed of the joint that moves farthest, steps/s
+        "accel": 20,              # x100 steps/s^2
+        "pause": 0.5,             # s held at each pose
+    },
+    # Live current graph in the terminal (tools/current_graph.py, or --graph on
+    # arm_follow.py and tools/collision_sweep.py). Read only: it never moves a motor.
+    "graph": {
+        "ids": [1, 2, 3, 4, 5, 6, 7, 8, 9],   # motors shown, arm 1-6 and wheels 7-9
+        "rate": 27.0,             # readings per second
+        "smooth": 8,              # average over this many readings
+        "seconds": 10.0,          # how much history is on screen
+        "scale": 300.0,           # mA at full bar height (grows while a bigger value is shown)
+        "jump": 100.0,            # mA above a motor's recent level that turns its graph red
+        "port": 8766,             # UDP port on this computer for the graph in another terminal
+    },
+    # Inverse kinematics (tools/arm_ik.py, robot/kinematics.py). A joint's 0 deg is the middle
+    # of its calibrated range, as in LeRobot. "ranges" are this arm's calibrated ranges (counts)
+    # from LeRobot's calibration (~/.cache/huggingface/lerobot/calibration/robots/lekiwi/lekiwi.json):
+    # after calibrating again with LeRobot, copy the new range_min / range_max here.
+    "arm_model": {
+        "ranges": {"1": [744, 3464], "2": [823, 3192], "3": [931, 3151],
+                   "4": [0, 4095], "5": [0, 4095], "6": [2027, 3575]},   # 6 = gripper
+        "margin": 3.0,            # degrees kept away from every joint limit
+        # where the fingertips may go, cm: x = forward, y = left, z = up from the arm's base
+        "bounds": {"x": [5.0, 45.0], "y": [-35.0, 35.0], "z": [3.0, 45.0]},
+        "tip_speed": 3.0,         # cm/s along straight lines
+        "joint_speed": 30.0,      # deg/s for joint moves (joints / rest)
+        "rate": 25.0,             # goal updates per second while moving
+    },
+    # ROS 2 driver (ros/servo_driver.py): owns the servo bus, publishes every motor's
+    # state and moves the arm on request. Load limit: collision.max_load / confirm.
+    "ros": {
+        "rate": 30.0,             # readings and goal updates per second
+        "max_joint_speed": 90.0,  # deg/s: no arm joint is moved faster than this
+        "stop_pause": 1.0,        # s: commands are ignored this long after a load stop
+        "diagnostics_rate": 2.0,  # /diagnostics messages per second
     },
 }
 
@@ -115,6 +166,58 @@ def validate(cfg):
         raise ValueError("base.watchdog must be 0.1-2.0 s")
     if b["turn_sign"] not in (None, 1, -1):
         raise ValueError("base.turn_sign must be 1, -1 or null")
+
+    c = cfg["collision"]
+    joints = c["joints"]
+    if not joints or len(set(joints)) != len(joints) or any(
+            j in WHEEL_IDS or j not in ARM_IDS for j in joints):
+        raise ValueError("collision.joints must be different arm joints (IDs 1-6)")
+    if not 5 <= c["rate"] <= 100:
+        raise ValueError("collision.rate must be 5-100 samples/s")
+    if not (isinstance(c["smooth"], int) and 1 <= c["smooth"] <= 50):
+        raise ValueError("collision.smooth must be a whole number 1-50")
+    if not (isinstance(c["jitter"], int) and 0 <= c["jitter"] <= 10):
+        raise ValueError("collision.jitter must be a whole number 0-10")
+    if not (c["n_sigma"] > 0 and c["floor"] > 0):
+        raise ValueError("collision.n_sigma and collision.floor must be > 0")
+    if not (isinstance(c["confirm"], int) and c["confirm"] >= 1):
+        raise ValueError("collision.confirm must be a whole number >= 1")
+    if not 0 < c["max_load"] <= 100:
+        raise ValueError("collision.max_load must be 0-100 %")
+    if not (isinstance(c["passes"], int) and c["passes"] >= 2):
+        raise ValueError("collision.passes must be at least 2")
+    if not 1 <= c["speed"] <= 3400 or not 0 <= c["accel"] <= 254 or c["pause"] < 0:
+        raise ValueError("collision.speed must be 1-3400, accel 0-254, pause >= 0")
+
+    g = cfg["graph"]
+    if not g["ids"] or any(i not in ARM_IDS | WHEEL_IDS for i in g["ids"]):
+        raise ValueError("graph.ids must be servo IDs 1-9")
+    if not (5 <= g["rate"] <= 60 and isinstance(g["smooth"], int) and 1 <= g["smooth"] <= 50):
+        raise ValueError("graph.rate must be 5-60 and graph.smooth a whole number 1-50")
+    if not (2 <= g["seconds"] <= 120 and g["scale"] > 0 and g["jump"] > 0):
+        raise ValueError("graph.seconds must be 2-120, graph.scale and graph.jump > 0")
+    if not (isinstance(g["port"], int) and 1024 <= g["port"] <= 65535):
+        raise ValueError("graph.port must be 1024-65535")
+
+    a = cfg["arm_model"]
+    if not {"1", "2", "3", "4", "5"} <= set(a["ranges"]) <= {"1", "2", "3", "4", "5", "6"}:
+        raise ValueError('arm_model.ranges needs joints "1" to "5" (and "6", the gripper)')
+    for sid, r in a["ranges"].items():
+        if not (len(r) == 2 and 0 <= r[0] < r[1] <= 4095):
+            raise ValueError(f"arm_model.ranges[{sid}] must be [min, max] in 0-4095")
+    for axis in ("x", "y", "z"):
+        b = a["bounds"][axis]
+        if not (len(b) == 2 and b[0] < b[1]):
+            raise ValueError(f"arm_model.bounds.{axis} must be [low, high] with low < high")
+    if not (0 <= a["margin"] <= 20 and 0.5 <= a["tip_speed"] <= 10
+            and 5 <= a["joint_speed"] <= 90 and 10 <= a["rate"] <= 50):
+        raise ValueError("arm_model: margin 0-20, tip_speed 0.5-10, joint_speed 5-90, rate 10-50")
+
+    r = cfg["ros"]
+    if not (10 <= r["rate"] <= 60 and 5 <= r["max_joint_speed"] <= 180
+            and 0 <= r["stop_pause"] <= 10 and 0.2 <= r["diagnostics_rate"] <= 10):
+        raise ValueError("ros: rate 10-60, max_joint_speed 5-180, stop_pause 0-10, "
+                         "diagnostics_rate 0.2-10")
     return cfg
 
 

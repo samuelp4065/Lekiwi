@@ -7,6 +7,7 @@ the object and drive forward to keep its distance (never backwards).
     python arm_follow.py              # then open the printed http://... address (an open page reconnects by itself)
     python arm_follow.py --no-wheels  # arm only, wheels never commanded
     python arm_follow.py --no-arm     # tracking only, never touches the servos
+    python arm_follow.py --graph      # also a live graph of every motor's current in the terminal
 
 On the web page: drag a box around the object *at the distance you want to
 keep* → check the green box sits on it → "Arm: ON" → "Wheels: ON".
@@ -35,6 +36,7 @@ import cv2
 from config import CONFIG_PATH, load_config
 from robot.arm import Gripper, Joint
 from robot.base import Base, exit_cleanly_on_signals
+from robot.current_graph import graph_from_config, share_currents
 from robot.servo_bus import Bus
 from vision.object_model import ObjectModel
 from vision.tracker import Camera, ObjectTracker
@@ -156,6 +158,9 @@ def main():
     ap.add_argument("--object", metavar="NAME",
                     help="find a saved object (objects/NAME) instead of drawing a box")
     ap.add_argument("--duration", type=float, help="quit after this many seconds (testing)")
+    ap.add_argument("--graph", action="store_true",
+                    help="show a live graph of every motor's current in the terminal "
+                         "(a bump shows up as a red spike)")
     ap.add_argument("--browser", action="store_true",
                     help="also open the page in a new browser tab (an already open page "
                          "reconnects by itself, so this is usually not needed)")
@@ -175,6 +180,7 @@ def main():
         except OSError as e:
             arm_note = wheels_note = f"servo port unavailable ({e}) - is tools/teleop.py running?"
         if bus:
+            share_currents(bus, cfg, "arm_follow.py")   # for tools/current_graph.py elsewhere
             wanted = [("x", "pan")] + ([] if args.pan_only else [("y", "tilt")])
             try:
                 for axis, name in wanted:
@@ -294,6 +300,12 @@ def main():
         set_arm(True)
     if args.wheels_on:
         set_wheels(True)
+    graph = None
+    if args.graph:
+        if bus:
+            graph = graph_from_config(bus, cfg).start()   # only reads the servos
+        else:
+            print("No current graph: the servos aren't in use (see above)")
 
     pending = [{"type": "select", "box": args.select}] if args.select else []
     if args.object:
@@ -471,6 +483,8 @@ def main():
     except ConnectionError as e:
         print(f"\n!!! {e}\n!!! If the wheels are still turning, SWITCH OFF THE ROBOT'S POWER.")
     finally:
+        if graph:
+            graph.stop()                        # before the bus closes
         web.stop()
         cam.release()
         close_servos()

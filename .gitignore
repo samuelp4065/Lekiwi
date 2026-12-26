@@ -9,3 +9,9 @@ objects/
 
 # Editor
 .vscode/
+
+# Collision detector run logs
+sweeps/logs/
+
+# Current graph logs (--log)
+logs/

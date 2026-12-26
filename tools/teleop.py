@@ -23,6 +23,8 @@ import sys
 if not __package__:   # started as a file (e.g. python tools/teleop.py): make the project importable
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from config import load_config
+from robot.current_graph import share_currents
 from robot.servo_bus import (Bus, BAUDS, POS_CENTER, SPEED_MAX, counts_to_deg,
                        ADDR_OPERATING_MODE, ADDR_TORQUE_ENABLE)
 
@@ -172,6 +174,7 @@ def main():
         port = args.port or getattr(e, "filename", None) or "the servo adapter"
         sys.exit(f"Can't open {port}: {e.strerror or e}. "
                  "Is another servo script still running? (Check your other terminal tabs.)")
+    share_currents(bus, load_config(), "teleop.py")   # for tools/current_graph.py elsewhere
     try:
         ids = bus.scan(args.max_id)
         if not ids:

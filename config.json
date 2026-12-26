@@ -12,7 +12,7 @@
     "reacquire_similarity": 0.6,
     "confirm": 2,
     "search_interval": 0.3,
-    "max_views": 12
+    "max_views": 24
   },
   "gripper": {
     "enabled": true,

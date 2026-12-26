@@ -5,6 +5,7 @@ on a USB bus-servo adapter. No external dependencies.
     from robot.servo_bus import Bus
     bus = Bus()                           # finds the adapter automatically
     bus.read_position(1)                  # -> 0..4095
+    bus.read_state(2)                     # -> (position, speed, load in 0.1 % steps)
     bus.set_position(1, 2048, speed=800)  # speed in steps/s
     bus.close()
 
@@ -25,7 +26,10 @@ ADDR_OPERATING_MODE = 33    # 1 byte: 0 = position, 1 = wheel (continuous rotati
 ADDR_TORQUE_ENABLE = 40     # 1 byte
 ADDR_ACCEL = 41             # 1 byte, then goal pos(2) / time(2) / speed(2)
 ADDR_GOAL_SPEED = 46        # 2 bytes; in wheel mode this is the wheel speed (bit 15 = sign)
-ADDR_PRESENT_POSITION = 56  # 2 bytes
+ADDR_PRESENT_POSITION = 56  # 2 bytes, then present speed (2) and present load (2)
+ADDR_PRESENT_LOAD = 60      # 2 bytes: drive duty in 0.1 % of full power, bit 10 = direction
+ADDR_PRESENT_CURRENT = 69   # 2 bytes: motor current, 6.5 mA steps, bit 15 = direction
+CURRENT_MA_PER_STEP = 6.5
 
 POS_MIN, POS_MAX, POS_CENTER = 0, 4095, 2048
 COUNTS_PER_REV = 4096
@@ -60,6 +64,8 @@ class Bus:
         self.reconnect_timeout = reconnect_timeout
         self.on_reconnect = []                # run right after a reconnect; return True
                                               # to cancel retrying the failed command
+        self.on_close = []                    # run by close(), before the port closes
+                                              # (stops background readers)
         self.reconnects = 0
         self._in_callbacks = False
         self.fd = None
@@ -88,6 +94,17 @@ class Bus:
         self.fd = fd
 
     def close(self):
+        """Close the port. The on_close callbacks run first (outside the lock, so a
+        background reader can finish its last request)."""
+        callbacks, self.on_close = self.on_close, []
+        for callback in callbacks:
+            try:
+                callback()
+            except Exception:
+                pass
+        self._close_port()
+
+    def _close_port(self):
         with self._lock:
             if self.fd is not None:
                 try:
@@ -98,7 +115,7 @@ class Bus:
 
     def _reconnect(self):
         """The link dropped: wait for the adapter to come back and reopen it."""
-        self.close()
+        self._close_port()
         end = time.time() + self.reconnect_timeout
         while True:
             try:
@@ -171,6 +188,44 @@ class Bus:
             return None
         raw = data[0] | (data[1] << 8)
         return -(raw & 0x7FFF) if raw & 0x8000 else raw  # bit 15 = sign
+
+    def read_state(self, sid):
+        """Position, speed and load in one request: (pos, speed, load), or None if no reply.
+        speed: steps/s. load: -1000..1000, the drive duty the servo applies in 0.1 %
+        of full power (sign = direction). It's not a current measurement, but it rises
+        when the joint has to push harder."""
+        data = self._txrx(sid, INST_READ, [ADDR_PRESENT_POSITION, 6])
+        if not data or len(data) < 6:
+            return None
+        pos, speed, load = (data[i] | (data[i + 1] << 8) for i in (0, 2, 4))
+        pos = -(pos & 0x7FFF) if pos & 0x8000 else pos           # bit 15 = sign
+        speed = -(speed & 0x7FFF) if speed & 0x8000 else speed   # bit 15 = sign
+        load = -(load & 0x3FF) if load & 0x400 else load & 0x3FF  # bit 10 = sign
+        return pos, speed, load
+
+    def read_telemetry(self, sid):
+        """Everything about one servo in a single request (registers 56-70), or None if
+        no reply: {"pos": counts, "speed": steps/s, "load": 0.1 % steps (signed),
+        "voltage": V, "temperature": °C, "current": mA (signed)}."""
+        d = self._txrx(sid, INST_READ, [ADDR_PRESENT_POSITION, 15])
+        if not d or len(d) < 15:
+            return None
+
+        def signed(i, bit):
+            raw = d[i] | (d[i + 1] << 8)
+            value = raw & ((1 << bit) - 1)
+            return -value if raw & (1 << bit) else value
+        return {"pos": signed(0, 15), "speed": signed(2, 15), "load": signed(4, 10),
+                "voltage": d[6] / 10.0, "temperature": d[7],
+                "current": signed(13, 15) * CURRENT_MA_PER_STEP}
+
+    def read_current(self, sid):
+        """Motor current in mA (sign = direction), or None if no reply. Read only."""
+        data = self._txrx(sid, INST_READ, [ADDR_PRESENT_CURRENT, 2])
+        if not data or len(data) < 2:
+            return None
+        raw = data[0] | (data[1] << 8)
+        return (-(raw & 0x7FFF) if raw & 0x8000 else raw) * CURRENT_MA_PER_STEP
 
     def read_byte(self, sid, addr):
         """Read one 1-byte register (e.g. ADDR_OPERATING_MODE). None if no reply."""

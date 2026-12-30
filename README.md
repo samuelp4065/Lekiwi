@@ -95,6 +95,34 @@ source .venv/bin/activate
 pip install -r requirements.txt      # OpenCV (headless, with contrib) and NumPy
 ```
 
+### Move to another computer
+The project runs on any Linux computer that the servo adapter is plugged into. These commands are for Ubuntu or Debian.
+
+1. On the **new** computer, get the code and test it without the robot:
+   ```bash
+   sudo apt install git g++ python3-venv
+   git clone https://github.com/samuelp4065/Lekiwi.git
+   cd Lekiwi
+   python3 -m venv .venv
+   source .venv/bin/activate
+   pip install -r requirements.txt
+   python cpp/test_collision.py         # simulated arm: expect two lines starting with "ok"
+   ```
+2. Copy what isn't in the repository: run logs, saved objects, and `private/` (notes and the arm calibration file). Run this in the new `Lekiwi` folder while the old computer is on, with its user name and address. Files that already exist are kept.
+   ```bash
+   ssh USER@OLD_COMPUTER 'cd Lekiwi && tar -chf - sweeps/logs objects private' | tar -xvf - --skip-old-files
+   ```
+3. Allow access to the servos, then log out and back in:
+   ```bash
+   sudo usermod -aG dialout $USER
+   ```
+4. Support the arm, shut down the old computer, and move the servo adapter's USB cable (and the camera's) to the new one. The servos keep their own power supply.
+5. Check the connection. This only reads the servos, so nothing moves:
+   ```bash
+   source .venv/bin/activate
+   python tools/get_pose.py             # one number per servo; None = no answer, check the servo power
+   ```
+
 ### Calibrate (once, and again after re-mounting the camera)
 ```bash
 python calibration/find_directions.py   # arm: which way pan/tilt move the image, and how far
@@ -551,8 +579,9 @@ Lekiwi/
 ├── sweeps/                taught sweeps and their free-air baselines (created by collision_sweep.py)
 │   └── logs/                one CSV per run (not in the repository)
 ├── logs/                  current graph logs (--log, not in the repository)
-└── objects/               saved objects (created on first save; not in the repository)
-    └── <name>/              view_XX.png (the pictures) + mask_XX.png (which pixels are the object)
+├── objects/               saved objects (created on first save; not in the repository)
+│   └── <name>/              view_XX.png (the pictures) + mask_XX.png (which pixels are the object)
+└── private/               notes and the arm calibration file (not in the repository)
 ```
 
 Every script can be started from anywhere, for example `python tools/teleop.py`, or as a module from the project folder (`python -m tools.teleop`).

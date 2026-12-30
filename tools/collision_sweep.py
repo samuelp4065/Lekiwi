@@ -34,10 +34,11 @@ if not __package__:   # started as a file (e.g. python tools/teleop.py): make th
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from config import load_config
-from robot.collision import (CollisionDetector, CollisionStop, Smoother, Sweep,
+from robot.collision import (CollisionDetector, CollisionStop, Sweep,
                              baseline_from, check_joints, free_air_check, hold_here,
                              joint_name, load_baseline, load_percent, move_to_start,
                              run_sweep, save_baseline)
+from robot.collision_cpp import library
 from robot.current_graph import graph_from_config, share_currents
 from robot.servo_bus import Bus
 
@@ -241,7 +242,7 @@ def cmd_watch(args, cfg, bus):
         print("Joints holding their pose (tools/teleop.py 't' releases them).")
     print(f"Load in % of full drive power, averaged over {c['smooth']} samples at "
           f"{rate:g}/s. Ctrl+C to stop.")
-    smoothers = {sid: Smoother(c["smooth"]) for sid in joints}
+    averages = CollisionDetector(None, None, c["smooth"], 1, 1, 1, float("inf"))   # never trips
     peak = {sid: 0.0 for sid in joints}
     every = max(1, round(PRINT_EVERY * rate))
     t0, k = time.monotonic(), 0
@@ -254,7 +255,7 @@ def cmd_watch(args, cfg, bus):
                     parts.append(f"{SHORT[sid]} (no reply)")
                     continue
                 load = load_percent(s[2])
-                avg = smoothers[sid](load)
+                avg = averages.update(k, {sid: load})[0][sid][1]
                 peak[sid] = max(peak[sid], abs(load))
                 parts.append(f"{SHORT[sid]} {s[0]:4d}: {avg:+5.1f} %")
             if k % every == 0:
@@ -297,6 +298,10 @@ def main():
         ap.error("--repeat must be at least 1")
 
     cfg = load_config()
+    try:
+        library()        # compile the C++ detector now if needed, before the arm is involved
+    except (RuntimeError, OSError) as e:
+        sys.exit(f"Error: {e}")
     try:
         bus = Bus()
     except OSError as e:

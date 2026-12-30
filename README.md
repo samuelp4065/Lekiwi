@@ -146,6 +146,19 @@ To see it work, hold a **soft** obstacle (a cushion, a foam block) in the arm's 
 
 Change `speed`, `accel` or `pause` in `sweeps/<name>.json` and the sweep needs a new `learn`; the tool refuses an outdated baseline. `smooth`, `jitter`, `n_sigma`, `floor` and `confirm` can be changed without re-learning.
 
+**Tuning the sensitivity.** `tools/tune_collision.py` replays the recorded runs with many settings and finds the ones that stop the arm soonest without false alarms. It only reads files, so the arm doesn't move. First label each run by what really happened:
+
+```bash
+python tools/tune_collision.py list                              # recorded runs and their labels
+python tools/tune_collision.py label wave-20261230-215949 free   # nothing touched the arm (or: touch, ignore)
+python tools/tune_collision.py                                   # find the best smooth, n_sigma and floor
+python tools/tune_collision.py --apply                           # and write them to config.json
+```
+
+Record at least 10 free runs and 10 with a soft obstacle, in different places and with different firmness. With fewer, the result is only a hint.
+
+The detector's maths is C++ (`cpp/collision.cpp`). It is compiled automatically the first time, and again when the C++ files change, which takes a few seconds and needs `g++` (`sudo apt install g++`). `python cpp/test_collision.py` checks it without the robot.
+
 ---
 
 ## Current graph
@@ -500,11 +513,15 @@ Lekiwi/
 ├── robot/                 hardware
 │   ├── servo_bus.py         Feetech serial protocol: finds the adapter, thread-safe, reconnects after a USB drop
 │   ├── arm.py               safe arm joints (mode and limit checks, no-jump start, clamped moves) + gripper status light
-│   ├── collision.py         collision detector: sweeps, free-air baseline, load residual check
+│   ├── collision.py         collision detector: sweeps, free-air baseline, runs them on the arm
+│   ├── collision_cpp.py     compiles and loads the C++ part of the collision detector
 │   ├── current_graph.py     live terminal graph of every motor's current (read only)
 │   ├── kinematics.py        SO-101 forward / inverse kinematics and straight-line planning
 │   ├── sim_bus.py           a simulated servo bus (driver --sim, tests)
 │   └── base.py              omni-wheel kinematics, speed limits and ramps, watchdog, emergency stops
+├── cpp/                   C++ code (compiled into cpp/build/, not in the repository)
+│   ├── collision.cpp/.hpp   collision detector maths: smoothing, baseline, load residual check
+│   └── test_collision.py    checks it against the same maths in Python, and on a simulated arm
 ├── vision/                camera and recognition
 │   ├── tracker.py           Camera (always the newest frame) + ObjectTracker (CSRT, drift check, re-finding)
 │   └── object_model.py      what an object looks like: views with object colors and SIFT features; search; save/load
@@ -525,6 +542,7 @@ Lekiwi/
 │   ├── teleop.py            keyboard control of each servo (wheels are read-only)
 │   ├── get_pose.py          print all servo positions once
 │   ├── collision_sweep.py   teach, learn and run sweeps with collision detection
+│   ├── tune_collision.py    find the best collision detector settings from recorded runs
 │   ├── current_graph.py     run the current graph on its own
 │   ├── arm_ik.py            move the arm's fingertips to coordinates you type
 │   └── home_pose.txt        the arm's saved home pose

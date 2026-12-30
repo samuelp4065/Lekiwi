@@ -17,6 +17,9 @@ push harder than usual, for example against an obstacle.
 Loads are smoothed with a moving average over the last `smooth` samples (8 at
 27 Hz = 0.3 s), when learning and when detecting, so both have the same lag.
 
+The maths of steps 2 and 3 is C++ (cpp/collision.cpp, loaded by collision_cpp.py).
+This file holds the sweeps, the files, and everything that talks to the servos.
+
     sweep = Sweep.load("sweeps/wave.json")
     passes = [run_sweep(bus, sweep, 27, CollisionDetector.limit_only(60, 2))["loads"]
               for _ in range(3)]                          # free air, back to start in between
@@ -29,13 +32,15 @@ import hashlib
 import json
 import math
 import time
-from collections import deque
+from ctypes import byref
 
 from config import ARM_IDS, JOINT_NAMES, WHEEL_IDS
+from robot.collision_cpp import Row, doubles, library
 from robot.servo_bus import ADDR_OPERATING_MODE, POS_MAX, POS_MIN, SPEED_MAX
 
 POSITION_MODE = 0
 STOP_ACCEL = 100        # x100 steps/s^2: stops a 400 steps/s joint in 40 ms
+COLLISION = 1           # enum Hit in cpp/collision.hpp (2 = load limit)
 MAX_MISSED_READS = 3    # a joint not answering this many samples in a row stops the sweep
 
 
@@ -134,22 +139,6 @@ class Sweep:
 
 # ---- baseline -------------------------------------------------------------
 
-class Smoother:
-    """Moving average of the last n values (fewer at the start)."""
-
-    def __init__(self, n):
-        self.window = deque(maxlen=n)
-
-    def __call__(self, value):
-        self.window.append(value)
-        return sum(self.window) / len(self.window)
-
-
-def moving_average(values, n):
-    smooth = Smoother(n)
-    return [smooth(v) for v in values]
-
-
 def baseline_from(passes, joints, smooth, jitter):
     """Free-air baseline from passes = [{sid: [load % per sample]}, ...].
     Returns (mean, spread), each {sid: [value per sample]}. The spread is the
@@ -158,17 +147,14 @@ def baseline_from(passes, joints, smooth, jitter):
     if len(passes) < 2:
         raise ValueError("need at least 2 free-air passes")
     n = min(len(p[sid]) for p in passes for sid in joints)
-    smoothed = [{sid: moving_average(p[sid][:n], smooth) for sid in joints} for p in passes]
+    if n < 1 or smooth < 1 or jitter < 0:
+        raise ValueError("a baseline needs samples, smooth >= 1 and jitter >= 0")
     mean, spread = {}, {}
     for sid in joints:
-        m, s = [], []
-        for k in range(n):
-            m.append(sum(p[sid][k] for p in smoothed) / len(smoothed))
-            near = [p[sid][i] for p in smoothed
-                    for i in range(max(0, k - jitter), min(n, k + jitter + 1))]
-            mu = sum(near) / len(near)
-            s.append(math.sqrt(sum((v - mu) ** 2 for v in near) / len(near)))
-        mean[sid], spread[sid] = m, s
+        loads = doubles([v for p in passes for v in p[sid][:n]])
+        m, s = doubles([0.0] * n), doubles([0.0] * n)
+        library().collision_learn(loads, len(passes), n, smooth, jitter, m, s)
+        mean[sid], spread[sid] = list(m), list(s)
     return mean, spread
 
 
@@ -201,11 +187,25 @@ def load_baseline(path, sweep, rate):
 class CollisionDetector:
     """Feed it one sample at a time with update(k, loads)."""
 
+    _handle = None
+
     def __init__(self, mean, spread, smooth, n_sigma, floor, confirm, max_load):
-        self.mean, self.spread = mean, spread          # None = only the max_load check
-        self.smooth, self.n_sigma, self.floor = smooth, n_sigma, floor
-        self.confirm, self.max_load = confirm, max_load
-        self.reset()
+        """mean, spread: from baseline_from, or None for only the max_load check."""
+        if smooth < 1 or confirm < 1:
+            raise ValueError("smooth and confirm must be at least 1")
+        self.max_load = max_load
+        self.joints = None if mean is None else set(mean)
+        self._lib = library()
+        self._handle = self._lib.collision_new(smooth, n_sigma, floor, confirm, max_load)
+        for sid in self.joints or ():
+            if not mean[sid] or len(mean[sid]) != len(spread[sid]):
+                raise ValueError(f"bad baseline for {joint_name(sid)}")
+            self._lib.collision_set_baseline(self._handle, sid, doubles(mean[sid]),
+                                             doubles(spread[sid]), len(mean[sid]))
+
+    def __del__(self):
+        if self._handle:
+            self._lib.collision_free(self._handle)
 
     @classmethod
     def limit_only(cls, max_load, confirm):
@@ -213,8 +213,13 @@ class CollisionDetector:
         return cls(None, None, 1, 1.0, 1.0, confirm, max_load)
 
     def reset(self):
-        self.smoothers, self.outside, self.over_limit = {}, {}, {}
-        self.closest = {}            # sid -> largest |residual| / tolerance so far
+        self._lib.collision_reset(self._handle)
+
+    @property
+    def closest(self):
+        """{sid: largest |residual| / tolerance since the last reset}"""
+        ratios = {sid: self._lib.collision_closest(self._handle, sid) for sid in self.joints or ()}
+        return {sid: r for sid, r in ratios.items() if r >= 0}
 
     def update(self, k, loads):
         """loads: {sid: load %}. Returns (rows, hit).
@@ -222,28 +227,25 @@ class CollisionDetector:
         None without a baseline. hit = None, or a dict saying what happened."""
         rows, hit = {}, None
         for sid, load in loads.items():
-            smoothed = self.smoothers.setdefault(sid, Smoother(self.smooth))(load)
-            base = tol = resid = None
-            if self.mean is not None:
-                i = min(k, len(self.mean[sid]) - 1)
-                base = self.mean[sid][i]
-                tol = self.floor + self.n_sigma * self.spread[sid][i]
-                resid = smoothed - base
-                self.closest[sid] = max(self.closest.get(sid, 0.0), abs(resid) / tol)
-                self.outside[sid] = self.outside.get(sid, 0) + 1 if abs(resid) > tol else 0
-                if hit is None and self.outside[sid] >= self.confirm:
-                    hit = {"joint": sid, "k": k, "reason": "collision", "load": load,
-                           "residual": resid, "tolerance": tol,
-                           "message": f"collision at {joint_name(sid)}: load {smoothed:+.1f} %, "
-                                      f"free air {base:+.1f} % (residual {resid:+.1f}, "
-                                      f"tolerance ±{tol:.1f})"}
-            self.over_limit[sid] = self.over_limit.get(sid, 0) + 1 if abs(load) > self.max_load else 0
-            if hit is None and self.over_limit[sid] >= self.confirm:
-                hit = {"joint": sid, "k": k, "reason": "load limit", "load": load,
-                       "residual": resid, "tolerance": tol,
-                       "message": f"{joint_name(sid)} load {load:+.1f} % is over the "
-                                  f"{self.max_load:.0f} % limit"}
+            if self.joints is not None and sid not in self.joints:
+                raise KeyError(f"no baseline for {joint_name(sid)}")
+            row = Row()
+            found = self._lib.collision_update(self._handle, sid, k, load, byref(row))
+            smoothed, base, tol, resid = row.smoothed, row.baseline, row.tolerance, row.residual
+            if self.joints is None:
+                base = tol = resid = None
             rows[sid] = (load, smoothed, base, tol, resid)
+            if hit or not found:
+                continue
+            if found == COLLISION:
+                reason = "collision"
+                message = (f"collision at {joint_name(sid)}: load {smoothed:+.1f} %, "
+                           f"free air {base:+.1f} % (residual {resid:+.1f}, tolerance ±{tol:.1f})")
+            else:
+                reason = "load limit"
+                message = f"{joint_name(sid)} load {load:+.1f} % is over the {self.max_load:.0f} % limit"
+            hit = {"joint": sid, "k": k, "reason": reason, "load": load,
+                   "residual": resid, "tolerance": tol, "message": message}
         return rows, hit
 
 

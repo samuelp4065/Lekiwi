@@ -71,10 +71,10 @@ DEFAULTS = {
     "collision": {
         "joints": [2, 3, 4],      # shoulder lift, elbow flex, wrist flex
         "rate": 27.0,             # samples per second
-        "smooth": 8,              # moving average over this many samples (8 at 27 Hz = 0.3 s)
+        "smooth": 4,              # moving average over this many samples (8 at 27 Hz = 0.3 s)
         "jitter": 2,              # timing slack (samples) allowed when measuring the spread
         "n_sigma": 4.0,           # tolerance = floor + n_sigma x free-air spread
-        "floor": 4.0,             # smallest tolerance, %
+        "floor": 4,             # smallest tolerance, %
         "confirm": 2,             # samples in a row outside the tolerance → collision
         "max_load": 60.0,         # hard limit on any joint's load, %, always checked
         "passes": 3,              # free-air passes recorded by "learn"
